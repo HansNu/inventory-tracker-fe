@@ -1,243 +1,199 @@
-import React, { useState, useEffect } from 'react'
-import {
-  Form,
-  Input,
-  Select,
-  Button,
-  Typography,
-  Row,
-  Col,
-  Card,
-  DatePicker,
-  message,
-} from 'antd'
+import React, { useCallback, useEffect, useState } from 'react'
+import { Form, Input, Select, Button, Typography, Row, Col, Card, DatePicker, message } from 'antd'
 import { ArrowLeftOutlined } from '@ant-design/icons'
 import { useNavigate, useParams } from 'react-router-dom'
-import { apiConstants } from '../constants'
-import type { Asset, AssetCategory } from '../models/modelIndex'
-import axios from 'axios'
 import dayjs from 'dayjs'
+import type { Dayjs } from 'dayjs'
+import { navConstants } from '../constants'
+import type { AssetInput } from '../models/modelIndex'
+import { ASSET_STATUSES, canonicalStatus } from '../models/status'
+import { addAsset, getAssetByCode, updateAsset } from '../api/assetApi'
+import { getCategories } from '../api/categoryApi'
+import { errorStatus, getErrorMessage } from '../api/errors'
+import { useFetch } from '../hooks/useFetch'
 
 const { Title } = Typography
-const { Option } = Select
 const { TextArea } = Input
 
-const STATUS_OPTIONS = [
-  { label: 'Active', value: 'Active' },
-  { label: 'Inactive', value: 'Inactive' },
-  { label: 'Maintenance', value: 'Maintenance' },
-]
-
-async function getAssetByAssetCode(assetCode: string): Promise<Asset> {
-  const res = await axios.get(`${apiConstants.getAssetByAssetCode}/${assetCode}`)
-  return res.data;
+// The form's own shape: the date is a Dayjs while it is being edited and a
+// YYYY-MM-DD string only when it is sent.
+interface AssetFormValues extends Omit<AssetInput, 'purchaseDate'> {
+  purchaseDate?: Dayjs | null
 }
 
-async function getAssetCategoryList(): Promise<AssetCategory[]> {
-  const res = await axios.get<AssetCategory[]>(apiConstants.getAssetCategoryList)
-  return res.data
-}
-
-async function addAsset(payload: Record<string, unknown>): Promise<void> {
-  await axios.post(apiConstants.addAsset, payload)
-}
-
-async function updateAsset(id: number, payload: Record<string, unknown>): Promise<void> {
-  await axios.put(`${apiConstants.updateAsset}/${id}`, payload)
-}
-
-// ─── Component ───────────────────────────────────────────────────────────────
+const statusOptions = ASSET_STATUSES.map((s) => ({ label: s, value: s }))
 
 const AddAssetPage: React.FC = () => {
   const navigate = useNavigate()
-  const [form] = Form.useForm()
+  const [form] = Form.useForm<AssetFormValues>()
   const [submitting, setSubmitting] = useState(false)
-  const [categoryDdl, setCategoryDdl] = useState<AssetCategory[]>([])
-  const [assetData, setAssetData] = useState<Asset>()
   const { assetCode } = useParams()
   const isEditMode = !!assetCode
 
-  useEffect(() => {
-    getAssetCategoryList()
-      .then((data) => setCategoryDdl(data))
-      .catch(() => message.error('Failed to load categories'))
-  }, [])
+  const categories = useFetch(getCategories)
+
+  // In add mode there is nothing to load; the fetcher resolves to null.
+  const fetchAsset = useCallback(
+    (signal: AbortSignal) => (assetCode ? getAssetByCode(assetCode, signal) : Promise.resolve(null)),
+    [assetCode],
+  )
+  const loaded = useFetch(fetchAsset)
+  const asset = loaded.data
 
   useEffect(() => {
-    if (!assetCode) return  // add mode, do nothing
+    if (categories.error) message.error(getErrorMessage(categories.error, 'Failed to load categories'))
+  }, [categories.error])
 
-    getAssetByAssetCode(assetCode)
-      .then((data) => {
-        setAssetData(data)
-        form.setFieldsValue({
-          ...data,
-          purchaseDate: data.purchaseDate ? dayjs(data.purchaseDate) : null
-          // DatePicker needs a dayjs object, not a plain string
-        })
-      })
-      .catch(() => message.error('Failed to load asset'))
-  }, [assetCode])
+  useEffect(() => {
+    if (!loaded.error) return
+    message.error(errorStatus(loaded.error) === 404 ? 'That asset no longer exists' : getErrorMessage(loaded.error, 'Failed to load asset'))
+    navigate(navConstants.home, { replace: true })
+  }, [loaded.error, navigate])
 
-  const handleSubmit = async (values: Record<string, unknown>) => {
+  useEffect(() => {
+    if (!asset) return
+    form.setFieldsValue({
+      assetCode: asset.assetCode,
+      assetName: asset.assetName,
+      categoryId: asset.categoryId,
+      brand: asset.brand,
+      serialNumber: asset.serialNumber,
+      // Older rows hold "active"; map onto the dropdown's "Active" so the field
+      // shows the real value instead of an empty box.
+      status: canonicalStatus(asset.status),
+      location: asset.location,
+      user: asset.user,
+      // Date part only — see formatDate in assetPaging for why.
+      purchaseDate: asset.purchaseDate ? dayjs(asset.purchaseDate.slice(0, 10)) : null,
+      description: asset.description,
+    })
+  }, [asset, form])
+
+  const handleSubmit = async (values: AssetFormValues) => {
     setSubmitting(true)
     try {
-      // Format date to string before sending
-      const payload = {
+      const payload: AssetInput = {
         ...values,
-        id: assetData?.id,
-        purchaseDate: values.purchaseDate
-          ? (values.purchaseDate as { format: (f: string) => string }).format('YYYY-MM-DD')
-          : null,
+        purchaseDate: values.purchaseDate ? values.purchaseDate.format('YYYY-MM-DD') : null,
       }
       if (isEditMode) {
-        if (!assetData?.id) throw new Error('Asset id is missing')
-        await updateAsset(assetData.id, payload)
+        if (!asset) throw new Error('Asset has not finished loading')
+        await updateAsset(asset.id, payload)
       } else {
         await addAsset(payload)
       }
       message.success(isEditMode ? 'Asset updated' : 'Asset added')
-      navigate(-1)
-    } catch (err: unknown) {
-      message.error(err instanceof Error ? err.message : 'Failed to add asset')
+      navigate(navConstants.home)
+    } catch (err) {
+      message.error(
+        errorStatus(err) === 409
+          ? 'An asset with that code already exists'
+          : getErrorMessage(err, isEditMode ? 'Failed to update asset' : 'Failed to add asset'),
+      )
     } finally {
       setSubmitting(false)
     }
   }
 
   return (
-    <div style={{ padding: '24px' }}>
-      {/* Header */}
+    <div style={{ padding: 24 }}>
       <Row align="middle" style={{ marginBottom: 20 }} gutter={12}>
         <Col>
-          <Button
-            type="text"
-            icon={<ArrowLeftOutlined />}
-            onClick={() => navigate(-1)}
-          />
+          <Button type="text" aria-label="Back to assets" icon={<ArrowLeftOutlined />} onClick={() => navigate(navConstants.home)} />
         </Col>
         <Col>
-          <Title level={4}>{isEditMode ? 'Edit Asset' : 'Add Asset'}</Title>
+          <Title level={4} style={{ margin: 0 }}>{isEditMode ? 'Edit Asset' : 'Add Asset'}</Title>
         </Col>
       </Row>
 
-      <Card>
-        <Form
-          form={form}
-          layout="vertical"
-          onFinish={handleSubmit}
-          requiredMark="optional"
-        >
+      <Card loading={isEditMode && loaded.loading && !asset}>
+        <Form form={form} layout="vertical" onFinish={handleSubmit} requiredMark="optional" initialValues={{ status: 'Active' }}>
           <Row gutter={[16, 0]}>
-            {/* Asset Code */}
             <Col xs={24} sm={12} md={8}>
               <Form.Item
                 label="Asset Code"
                 name="assetCode"
-                rules={[{ required: true, message: 'Asset code is required' }]}
+                rules={[{ required: true, whitespace: true, message: 'Asset code is required' }, { max: 50 }]}
               >
                 <Input placeholder="e.g. AST-0001" />
               </Form.Item>
             </Col>
 
-            {/* Asset Name */}
             <Col xs={24} sm={12} md={8}>
               <Form.Item
                 label="Asset Name"
                 name="assetName"
-                rules={[{ required: true, message: 'Asset name is required' }]}
+                rules={[{ required: true, whitespace: true, message: 'Asset name is required' }, { max: 200 }]}
               >
                 <Input placeholder="e.g. MacBook Pro 14" />
               </Form.Item>
             </Col>
 
-            {/* Asset Category */}
             <Col xs={24} sm={12} md={8}>
-              <Form.Item
-                label="Asset Category"
-                name="categoryId"
-                rules={[{ required: true, message: 'Category is required' }]}
-              >
-                <Select placeholder="Select category" allowClear>
-                  {categoryDdl.map((c) => (
-                    <Option key={c.categoryName} value={c.id}>
-                      {c.categoryName}
-                    </Option>
-                  ))}
-                </Select>
+              <Form.Item label="Asset Category" name="categoryId" rules={[{ required: true, message: 'Category is required' }]}>
+                <Select
+                  placeholder="Select category"
+                  loading={categories.loading}
+                  showSearch
+                  optionFilterProp="label"
+                  options={(categories.data ?? []).map((c) => ({ label: c.categoryName, value: c.id }))}
+                />
               </Form.Item>
             </Col>
 
-            {/* Brand */}
             <Col xs={24} sm={12} md={8}>
-              <Form.Item label="Brand" name="brand">
+              <Form.Item label="Brand" name="brand" rules={[{ max: 100 }]}>
                 <Input placeholder="e.g. Apple" />
               </Form.Item>
             </Col>
 
-            {/* Serial Number */}
             <Col xs={24} sm={12} md={8}>
-              <Form.Item label="Serial Number" name="serialNumber">
+              <Form.Item label="Serial Number" name="serialNumber" rules={[{ max: 100 }]}>
                 <Input placeholder="e.g. C02XL0LFJGH5" />
               </Form.Item>
             </Col>
 
-            {/* Status */}
             <Col xs={24} sm={12} md={8}>
-              <Form.Item
-                label="Status"
-                name="status"
-                rules={[{ required: true, message: 'Status is required' }]}
-              >
-                <Select placeholder="Select status">
-                  {STATUS_OPTIONS.map((s) => (
-                    <Option key={s.value} value={s.value}>
-                      {s.label}
-                    </Option>
-                  ))}
-                </Select>
+              <Form.Item label="Status" name="status" rules={[{ required: true, message: 'Status is required' }]}>
+                <Select placeholder="Select status" options={statusOptions} />
               </Form.Item>
             </Col>
 
-            {/* Location */}
             <Col xs={24} sm={12} md={8}>
               <Form.Item
                 label="Location"
                 name="location"
-                rules={[{ required: true, message: 'Location is required' }]}
+                rules={[{ required: true, whitespace: true, message: 'Location is required' }, { max: 200 }]}
               >
                 <Input placeholder="e.g. HQ - Floor 3" />
               </Form.Item>
             </Col>
 
-            {/* User */}
             <Col xs={24} sm={12} md={8}>
-              <Form.Item label="Assigned User" name="user">
+              <Form.Item label="Assigned User" name="user" rules={[{ max: 100 }]}>
                 <Input placeholder="e.g. John Doe" />
               </Form.Item>
             </Col>
 
-            {/* Purchase Date */}
             <Col xs={24} sm={12} md={8}>
               <Form.Item label="Purchase Date" name="purchaseDate">
                 <DatePicker style={{ width: '100%' }} />
               </Form.Item>
             </Col>
 
-            {/* Description */}
             <Col xs={24}>
-              <Form.Item label="Description" name="description">
+              <Form.Item label="Description" name="description" rules={[{ max: 2000 }]}>
                 <TextArea rows={3} placeholder="Any additional notes about this asset…" />
               </Form.Item>
             </Col>
           </Row>
 
-          {/* Actions */}
           <Row justify="end" gutter={8}>
             <Col>
-              <Button onClick={() => navigate(-1)}>Cancel</Button>
+              <Button onClick={() => navigate(navConstants.home)}>Cancel</Button>
             </Col>
             <Col>
-              <Button type="primary" htmlType="submit" loading={submitting}>
+              <Button type="primary" htmlType="submit" loading={submitting} disabled={isEditMode && !asset}>
                 {isEditMode ? 'Update Asset' : 'Save Asset'}
               </Button>
             </Col>

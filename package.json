@@ -12,7 +12,6 @@
   "dependencies": {
     "antd": "^6.4.4",
     "axios": "^1.18.1",
-    "axios-case-converter": "^1.1.1",
     "dayjs": "^1.11.21",
     "react": "^19.2.6",
     "react-dom": "^19.2.6",

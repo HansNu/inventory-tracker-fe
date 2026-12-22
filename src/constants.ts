@@ -1,38 +1,17 @@
-const baseUrl = 'http://localhost:5173/'
-const apiBaseUrl = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8080/api'
+// The category group whose members are administrators. Must match
+// models.AdminGroup in the API; the server enforces it, this only decides which
+// screens and buttons to show.
+export const ADMIN_GROUP = 'IT'
 
 export const navConstants = {
-    baseUrl,
+    home: '/',
+    login: '/login',
+    register: '/register',
+    addAssetForm: '/asset/addAssetForm',
+    addCategoryForm: '/asset/addCategoryForm',
+    addCatGroupForm: '/asset/addCatGroupForm',
 
-    //pages
-    addAssetForm: `/asset/addAssetForm`,
-    addCategoryForm: `/asset/addCategoryForm`,
-    addCatGroupForm: `/asset/addCatGroupForm`,
-    login: `/login`,
-    register: `/register`,
-}
-
-export const apiConstants = {
-    baseUrl,
-
-    //get
-    getAssetList: `${apiBaseUrl}/getAssetList`,
-    getAssetCategoryList: `${apiBaseUrl}/getAssetCategoryList`,
-    getAssetByAssetCode: `${apiBaseUrl}/getAssetByAssetCode`,
-    getCurrentUser: `${apiBaseUrl}/me`,
-    getCategoryGroup: `${apiBaseUrl}/getCategoryGroup`,
-
-    //post
-    addAsset: `${apiBaseUrl}/addAsset`,
-    addAssetCategory: `${apiBaseUrl}/addAssetCategory`,
-    addCategoryGroup: `${apiBaseUrl}/addCategoryGroup`,
-    login: `${apiBaseUrl}/auth/login`,
-    register: `${apiBaseUrl}/auth/register`,
-
-    //del
-    deleteAssetByAssetCode: `${apiBaseUrl}/deleteAssetByAssetCode`,
-    deleteAssetCategoryById: `${apiBaseUrl}/deleteAssetCategoryById`,
-
-    //put
-    updateAsset: `${apiBaseUrl}/updateAsset`
+    // Route pattern for react-router, and the matching link builder.
+    editAssetRoute: '/asset/addAssetForm/:assetCode/edit',
+    editAsset: (assetCode: string) => `/asset/addAssetForm/${encodeURIComponent(assetCode)}/edit`,
 }
